@@ -20,6 +20,7 @@ class AnimexinProvider : MainAPI() {
     private val uaDm = mapOf("User-Agent" to
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 
+    private var videoDuration = 0
     private val imgHeaders get() = ua + ("Referer" to "$mainUrl/")
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
@@ -96,7 +97,7 @@ class AnimexinProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val pageUrl = data.substringBefore("#")
-        if ("#" in data) loadSubs(data.substringAfter("#"), subtitleCallback)
+        videoDuration = 0
 
         val html = app.get(pageUrl, headers = ua).text
         val iframe = Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
@@ -133,6 +134,8 @@ class AnimexinProvider : MainAPI() {
         }
         run(allSub)
         if (!found) run(others)
+        // after the links, so the video duration is known
+        if ("#" in data) loadSubs(data.substringAfter("#"), subtitleCallback)
         return found
     }
 
@@ -144,7 +147,7 @@ class AnimexinProvider : MainAPI() {
             val id = JSONObject(app.get(
                 "https://api.themoviedb.org/3/search/tv?api_key=$tmdbKey&query=${enc(title)}").text)
                 .getJSONArray("results").getJSONObject(0).getInt("id")
-            val body = app.get("$subsApi/subs?tmdb=$id&s=${p["s"]}&ep=${p["e"]}", timeout = 4L).text.trim()
+            val body = app.get("$subsApi/subs?tmdb=$id&s=${p["s"]}&ep=${p["e"]}&dur=$videoDuration", timeout = 20L).text.trim()
             val list = if (body.startsWith("[")) org.json.JSONArray(body)
                 else JSONObject(body).getJSONArray("subtitles")
             for (i in 0 until list.length()) {
@@ -189,7 +192,9 @@ class AnimexinProvider : MainAPI() {
 
         for (api in listOf(full, "$plain?embedder=${enc(pageUrl)}", plain)) {
             val res = runCatching { app.get(api, headers = h) }.getOrNull() ?: continue
-            val q = runCatching { JSONObject(res.text).getJSONObject("qualities") }.getOrNull() ?: continue
+            val meta = runCatching { JSONObject(res.text) }.getOrNull() ?: continue
+            val q = meta.optJSONObject("qualities") ?: continue
+            if (videoDuration == 0) videoDuration = meta.optInt("duration")
             var any = false
             q.keys().forEach { key ->
                 val arr = q.getJSONArray(key)
@@ -216,6 +221,7 @@ class AnimexinProvider : MainAPI() {
         val j = JSONObject(app.get("https://rumble.com/embedJS/u3/?request=video&ver=2&v=$id",
             headers = ua + ("Referer" to pageUrl)).text)
         val h = ua + ("Referer" to "https://rumble.com/")
+        if (videoDuration == 0) videoDuration = j.optInt("duration")
         val seen = mutableSetOf<String>()
         for (root in listOfNotNull(j.optJSONObject("ua"), j.optJSONObject("u"))) {
             for (fmt in listOf("mp4", "webm")) {
