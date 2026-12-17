@@ -14,7 +14,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
       - name: Build with the official CloudStream template
         run: |
           git clone --depth 1 https://github.com/recloudstream/TestPlugins template
