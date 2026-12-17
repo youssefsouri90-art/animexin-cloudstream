@@ -1,4 +1,4 @@
-version = 5
+version = 6
 
 cloudstream {
     description = "Animexin (Dailymotion / Rumble / Dood)"

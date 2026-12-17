@@ -31,13 +31,20 @@ class DonghuaWorldProvider : MainAPI() {
         "status=completed&order=update" to "Completed"
     )
 
+    private fun imgOf(a: org.jsoup.nodes.Element): String? {
+        val img = a.selectFirst("img") ?: return null
+        val c = listOf("data-src", "data-lazy-src", "data-original", "src").map { img.attr(it) } +
+            listOf(img.attr("srcset"), img.attr("data-srcset")).map { it.trim().substringBefore(" ") }
+        return c.firstOrNull { it.startsWith("http") }
+    }
+
     private fun cards(doc: org.jsoup.nodes.Document): List<SearchResponse> =
         doc.select(".listupd .bsx > a").mapNotNull { a ->
             val url = a.attr("href")
             val title = a.attr("title")
             if (title.isBlank() || "-episode-" in url) return@mapNotNull null
             newAnimeSearchResponse(title, url, TvType.Anime) {
-                posterUrl = a.selectFirst("img")?.attr("src")
+                posterUrl = imgOf(a)
                 posterHeaders = imgHeaders
             }
         }.distinctBy { it.url }
@@ -169,9 +176,20 @@ class DonghuaWorldProvider : MainAPI() {
         runCatching {
             val p = fragment.split("&").associate { it.substringBefore("=") to it.substringAfter("=") }
             val title = URLDecoder.decode(p["t"] ?: return, "UTF-8")
-            val id = JSONObject(app.get(
-                "https://api.themoviedb.org/3/search/tv?api_key=$tmdbKey&query=${enc(title)}").text)
-                .getJSONArray("results").getJSONObject(0).getInt("id")
+            val queries = listOf(title, title.substringBefore(":"),
+                title.replace(Regex("(?i)\\b(the|season \\d+)\\b"), ""))
+                .map { it.trim() }.filter { it.length > 2 }.distinct()
+            var id = 0
+            for (q in queries) {
+                val arr = JSONObject(app.get(
+                    "https://api.themoviedb.org/3/search/tv?api_key=$tmdbKey&query=${enc(q)}").text)
+                    .getJSONArray("results")
+                var pick = (0 until arr.length()).firstOrNull {
+                    arr.getJSONObject(it).optString("original_language") == "zh"
+                } ?: if (arr.length() > 0) 0 else -1
+                if (pick >= 0) { id = arr.getJSONObject(pick).getInt("id"); break }
+            }
+            if (id == 0) return
             val body = app.get("$subsApi/subs?tmdb=$id&s=${p["s"]}&ep=${p["e"]}&dur=$videoDuration", timeout = 20L).text.trim()
             val list = if (body.startsWith("[")) org.json.JSONArray(body)
                 else JSONObject(body).getJSONArray("subtitles")
