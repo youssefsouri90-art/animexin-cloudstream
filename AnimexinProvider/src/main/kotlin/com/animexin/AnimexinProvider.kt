@@ -10,7 +10,7 @@ class AnimexinProvider : MainAPI() {
     override var mainUrl = "https://animexin.dev"
     override var name = "Animexin"
     override var lang = "en"
-    override val hasMainPage = false
+    override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
     private val tmdbKey = "4d15cca3b68f75e9a08080dbe6a0568b"
@@ -22,18 +22,29 @@ class AnimexinProvider : MainAPI() {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    override suspend fun search(query: String): List<SearchResponse> {
-        val doc = app.get("$mainUrl/?s=${enc(query)}", headers = ua).document
-        return doc.select("a[href^=$mainUrl/][title]").mapNotNull { a ->
+    override val mainPage = mainPageOf(
+        "order=update" to "Latest Release",
+        "order=popular" to "Popular",
+        "status=completed&order=update" to "Completed"
+    )
+
+    private fun cards(doc: org.jsoup.nodes.Document): List<SearchResponse> =
+        doc.select(".listupd .bsx > a").mapNotNull { a ->
             val url = a.attr("href")
-            if (Regex("-episode-\\d+|/(genres|network|author|page|anime)/|[?#]").containsMatchIn(url))
-                return@mapNotNull null
-            val img = a.selectFirst("img")
-            newAnimeSearchResponse(a.attr("title"), url, TvType.Anime) {
-                posterUrl = img?.attr("data-src")?.ifBlank { null } ?: img?.attr("src")
+            val title = a.attr("title")
+            if (title.isBlank() || "-episode-" in url) return@mapNotNull null
+            newAnimeSearchResponse(title, url, TvType.Anime) {
+                posterUrl = a.selectFirst("img")?.attr("src")
             }
         }.distinctBy { it.url }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val list = cards(app.get("$mainUrl/anime/?${request.data}&page=$page", headers = ua).document)
+        return newHomePageResponse(request.name, list, hasNext = list.isNotEmpty())
     }
+
+    override suspend fun search(query: String): List<SearchResponse> =
+        cards(app.get("$mainUrl/?s=${enc(query)}", headers = ua).document)
 
     override suspend fun load(url: String): LoadResponse {
         val res = app.get(url, headers = ua)
@@ -45,9 +56,12 @@ class AnimexinProvider : MainAPI() {
         val season = Regex("(?i)season\\s*(\\d+)").find(title)?.groupValues?.get(1)?.toInt() ?: 1
         val clean = title.replace(Regex("(?i)\\s*(season\\s*\\d+|\\[.*?]|\\(.*?\\)|subtitles?.*$)"), "").trim()
 
-        val episodes = Regex("""href="($mainUrl/[^"]*-episode-(\d+)(?:-end)?-[^"]*)"""")
-            .findAll(res.text)
-            .map { it.groupValues[1] to it.groupValues[2].toInt() }
+        val epRegex = Regex("""-episode-(\d+)""")
+        var links = doc.select(".eplister a[href*=-episode-]").map { it.attr("href") }
+        if (links.isEmpty() && "/anime/" in url)
+            links = doc.select("a[href*=-episode-]").map { it.attr("href") }
+        val episodes = links.asSequence()
+            .mapNotNull { link -> epRegex.find(link)?.let { link to it.groupValues[1].toInt() } }
             .distinctBy { it.second }
             .sortedBy { it.second }
             .map { (link, num) ->
@@ -93,18 +107,27 @@ class AnimexinProvider : MainAPI() {
 
         var found = false
         val emit: (ExtractorLink) -> Unit = { found = true; callback(it) }
-        val dood = Regex("(?i)dood|d000d|ds2play|dsvplay|d0o0d|do7go|vide0\\.net")
 
-        servers.distinctBy { it.second }.forEach { (label, url) ->
-            val both = "$label $url".lowercase()
-            runCatching {
-                when {
-                    "dailymotion" in both -> dailymotion(url, pageUrl, emit)
-                    "rumble" in both -> rumble(url, pageUrl, emit)
-                    dood.containsMatchIn(both) -> dood(url, pageUrl, emit)
+        // Servers are recognised by URL, so renamed labels keep working.
+        suspend fun run(list: List<Pair<String, String>>) {
+            list.distinctBy { it.second }.forEach { (_, url) ->
+                val u = url.lowercase()
+                runCatching {
+                    when {
+                        "dailymotion" in u -> dailymotion(url, pageUrl, emit)
+                        "rumble.com" in u -> rumble(url, pageUrl, emit)
+                        Regex("dood|d000d|ds2play|dsvplay|d0o0d|do7go|vide0\\.net")
+                            .containsMatchIn(u) -> dood(url, pageUrl, emit)
+                    }
                 }
             }
         }
+
+        val (allSub, others) = servers.partition {
+            Regex("(?i)all[\\s-]*sub").containsMatchIn(it.first)
+        }
+        run(allSub)
+        if (!found) run(others)
         return found
     }
 
@@ -139,7 +162,11 @@ class AnimexinProvider : MainAPI() {
     }
 
     private suspend fun hls(label: String, url: String, hdrs: Map<String, String>, cb: (ExtractorLink) -> Unit) {
-        M3u8Helper.generateM3u8(label, url, hdrs["Referer"] ?: "", headers = hdrs).forEach(cb)
+        cb(newExtractorLink(name, "$label Auto", url, ExtractorLinkType.M3U8) {
+            quality = Qualities.Unknown.value
+            headers = hdrs
+            referer = hdrs["Referer"] ?: ""
+        })
     }
 
     private suspend fun dailymotion(url: String, pageUrl: String, cb: (ExtractorLink) -> Unit) {
@@ -156,8 +183,10 @@ class AnimexinProvider : MainAPI() {
             "&locale=en-US&dmV1st=$v1&dmTs=$ts&is_native_app=0"
 
         for (api in listOf(full, "$plain?embedder=${enc(pageUrl)}", plain)) {
-            val q = runCatching { JSONObject(app.get(api, headers = h).text).getJSONObject("qualities") }
-                .getOrNull() ?: continue
+            val res = runCatching { app.get(api, headers = h) }.getOrNull() ?: continue
+            val q = runCatching { JSONObject(res.text).getJSONObject("qualities") }.getOrNull() ?: continue
+            val cookie = (mapOf("v1st" to v1, "ts" to ts.toString()) + res.cookies)
+                .entries.joinToString("; ") { "${it.key}=${it.value}" }
             var any = false
             q.keys().forEach { key ->
                 val arr = q.getJSONArray(key)
@@ -166,7 +195,7 @@ class AnimexinProvider : MainAPI() {
                     val link = item.optString("url")
                     if (link.isBlank()) continue
                     if (item.optString("type") == "application/x-mpegURL") {
-                        hls("Dailymotion", link, uaDm + ("Referer" to pageUrl), cb)
+                        hls("Dailymotion", link, h + ("Cookie" to cookie), cb)
                         any = true
                     } else if (key.toIntOrNull() != null) {
                         direct("Dailymotion", link, key.toInt(), ua, cb)
