@@ -198,6 +198,7 @@ class AnimexinProvider : MainAPI() {
                     val link = item.optString("url")
                     if (link.isBlank()) continue
                     if (item.optString("type") == "application/x-mpegURL") {
+                        hls("Dailymotion HD", link, uaDm, cb)
                         hls("Dailymotion", link, ua, cb)
                         any = true
                     } else if (key.toIntOrNull() != null) {
