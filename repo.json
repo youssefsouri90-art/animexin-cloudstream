@@ -1,0 +1,6 @@
+{
+  "name": "Animexin",
+  "description": "Animexin for CloudStream",
+  "manifestVersion": 1,
+  "pluginLists": ["https://raw.githubusercontent.com/youssefsouri90-art/animexin-cloudstream/builds/plugins.json"]
+}
