@@ -129,6 +129,7 @@ class AnimexinProvider : MainAPI() {
                     when {
                         "dailymotion" in u -> dailymotion(url, pageUrl, emit)
                         "rumble.com" in u -> rumble(url, pageUrl, emit)
+                        "gdriveplayer" in u -> gdrive(url, pageUrl, emit)
                         Regex("dood|d000d|ds2play|dsvplay|d0o0d|do7go|vide0\\.net")
                             .containsMatchIn(u) -> dood(url, pageUrl, emit)
                     }
@@ -255,6 +256,18 @@ class AnimexinProvider : MainAPI() {
             val m3u8 = root.optJSONObject("hls")?.optJSONObject("auto")?.optString("url")
             if (!m3u8.isNullOrBlank() && seen.add(m3u8)) hls("Rumble", m3u8, h, cb)
         }
+    }
+
+    // gdriveplayer hides its player script behind a simple XOR; decode it and read the HLS path.
+    private suspend fun gdrive(url: String, pageUrl: String, cb: (ExtractorLink) -> Unit) {
+        val origin = Regex("https?://[^/]+").find(url)?.value ?: return
+        val html = app.get(url, headers = ua + ("Referer" to pageUrl)).text
+        val m = Regex("""var k="([^"]+)",b=atob\("([^"]+)"\)""").find(html) ?: return
+        val key = m.groupValues[1]
+        val raw = android.util.Base64.decode(m.groupValues[2], android.util.Base64.DEFAULT)
+        val js = String(ByteArray(raw.size) { (raw[it].toInt() xor key[it % key.length].code).toByte() }, Charsets.UTF_8)
+        val path = Regex("HLS=\"([^\"]+)\"").find(js)?.groupValues?.get(1)?.replace("\\/", "/") ?: return
+        hls("GDrive", "$origin/$path", ua + ("Referer" to "$origin/"), cb)
     }
 
     private suspend fun dood(url: String, pageUrl: String, cb: (ExtractorLink) -> Unit) {
