@@ -20,6 +20,8 @@ class AnimexinProvider : MainAPI() {
     private val uaDm = mapOf("User-Agent" to
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 
+    private val imgHeaders get() = ua + ("Referer" to "$mainUrl/")
+
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     override val mainPage = mainPageOf(
@@ -35,6 +37,7 @@ class AnimexinProvider : MainAPI() {
             if (title.isBlank() || "-episode-" in url) return@mapNotNull null
             newAnimeSearchResponse(title, url, TvType.Anime) {
                 posterUrl = a.selectFirst("img")?.attr("src")
+                posterHeaders = imgHeaders
             }
         }.distinctBy { it.url }
 
@@ -74,11 +77,13 @@ class AnimexinProvider : MainAPI() {
         return if (episodes.isEmpty()) {
             newMovieLoadResponse(title, url, TvType.AnimeMovie, url) {
                 posterUrl = poster
+                posterHeaders = imgHeaders
                 this.plot = plot
             }
         } else {
             newTvSeriesLoadResponse(title, url, TvType.Anime, episodes) {
                 posterUrl = poster
+                posterHeaders = imgHeaders
                 this.plot = plot
             }
         }
@@ -185,8 +190,6 @@ class AnimexinProvider : MainAPI() {
         for (api in listOf(full, "$plain?embedder=${enc(pageUrl)}", plain)) {
             val res = runCatching { app.get(api, headers = h) }.getOrNull() ?: continue
             val q = runCatching { JSONObject(res.text).getJSONObject("qualities") }.getOrNull() ?: continue
-            val cookie = (mapOf("v1st" to v1, "ts" to ts.toString()) + res.cookies)
-                .entries.joinToString("; ") { "${it.key}=${it.value}" }
             var any = false
             q.keys().forEach { key ->
                 val arr = q.getJSONArray(key)
@@ -195,7 +198,7 @@ class AnimexinProvider : MainAPI() {
                     val link = item.optString("url")
                     if (link.isBlank()) continue
                     if (item.optString("type") == "application/x-mpegURL") {
-                        hls("Dailymotion", link, h + ("Cookie" to cookie), cb)
+                        hls("Dailymotion", link, ua, cb)
                         any = true
                     } else if (key.toIntOrNull() != null) {
                         direct("Dailymotion", link, key.toInt(), ua, cb)
