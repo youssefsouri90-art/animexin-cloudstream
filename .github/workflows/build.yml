@@ -22,7 +22,7 @@ jobs:
           cp -r AnimexinProvider DonghuaWorldProvider template/
           cd template
           chmod +x gradlew
-          ./gradlew make makePluginsJson
+          for i in 1 2 3 4; do ./gradlew make makePluginsJson && break; echo "retry $i"; sleep 90; done; ls AnimexinProvider/build/*.cs3
       - name: Publish to builds branch
         run: |
           mkdir out
