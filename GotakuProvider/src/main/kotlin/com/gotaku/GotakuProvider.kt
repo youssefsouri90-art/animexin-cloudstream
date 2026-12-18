@@ -100,6 +100,18 @@ class GotakuProvider : MainAPI() {
         extra.map { it.url.toString() }.distinct().forEach { u ->
             subtitleCallback(newSubtitleFile("Site: " + u.substringAfter("//").take(50), u))
         }
+        // Diagnostics: what does the captured address really return?
+        suspend fun dbg(tag: String, text: String) {
+            text.replace(Regex("\\s+"), " ").chunked(75).take(5).forEachIndexed { i, c ->
+                callback(newExtractorLink(name, "DBG $tag${i + 1}: $c", "https://debug.invalid/$tag$i", ExtractorLinkType.VIDEO) {})
+            }
+        }
+        dbg("A", "URL " + url.substringAfter("//").take(150))
+        dbg("H", "HDR " + hdrs.keys.joinToString(","))
+        val probe = runCatching { app.get(url, headers = hdrs) }.getOrNull()
+        dbg("R", if (probe == null) "request failed" else
+            "${probe.code} ${probe.headers["content-type"]} len=${probe.text.length} " + probe.text.take(300))
+        dbg("X", "EXTRA " + extra.joinToString(" | ") { it.url.toString().substringAfter("//").take(80) })
         callback(newExtractorLink(name, "Gotaku", url, ExtractorLinkType.M3U8) {
             quality = Qualities.Unknown.value
             headers = hdrs
