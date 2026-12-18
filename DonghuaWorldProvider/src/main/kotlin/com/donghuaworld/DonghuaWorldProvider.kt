@@ -14,6 +14,7 @@ class DonghuaWorldProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
     private val tmdbKey = "4d15cca3b68f75e9a08080dbe6a0568b"
+    private val subsApi = "http://127.0.0.1:8787"
     private val ua = mapOf("User-Agent" to
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
     private val uaDm = mapOf("User-Agent" to
@@ -170,33 +171,33 @@ class DonghuaWorldProvider : MainAPI() {
         }
     }
 
-    // WeTV subtitles are fetched directly (see WeTv.kt); failures never affect playback.
+    // Subtitles from the local Termux server; failures are ignored.
     private suspend fun loadSubs(fragment: String, cb: (SubtitleFile) -> Unit) {
         runCatching {
             val p = fragment.split("&").associate { it.substringBefore("=") to it.substringAfter("=") }
             val title = URLDecoder.decode(p["t"] ?: return, "UTF-8")
-            val ep = p["e"]?.toIntOrNull() ?: return
             val queries = listOf(title, title.substringBefore(":"),
                 title.replace(Regex("(?i)\\b(the|season \\d+)\\b"), ""))
                 .map { it.trim() }.filter { it.length > 2 }.distinct()
-            val names = mutableListOf<String>()
+            var id = 0
             for (q in queries) {
-                runCatching {
-                    val arr = JSONObject(app.get(
-                        "https://api.themoviedb.org/3/search/tv?api_key=$tmdbKey&query=${enc(q)}").text)
-                        .getJSONArray("results")
-                    val pick = (0 until arr.length()).firstOrNull {
-                        arr.getJSONObject(it).optString("original_language") == "zh"
-                    } ?: if (arr.length() > 0) 0 else -1
-                    if (pick >= 0) names.add(arr.getJSONObject(pick).getString("name"))
-                }
+                val arr = JSONObject(app.get(
+                    "https://api.themoviedb.org/3/search/tv?api_key=$tmdbKey&query=${enc(q)}").text)
+                    .getJSONArray("results")
+                var pick = (0 until arr.length()).firstOrNull {
+                    arr.getJSONObject(it).optString("original_language") == "zh"
+                } ?: if (arr.length() > 0) 0 else -1
+                if (pick >= 0) { id = arr.getJSONObject(pick).getInt("id"); break }
             }
-            names.addAll(queries)
-            val found = WeTv.subtitles(names.distinct(), ep, videoDuration)
-            found.forEach { (label, url) -> cb(newSubtitleFile(label, url)) }
-            if (found.isEmpty()) WeTv.debugSub(WeTv.diag).let { cb(newSubtitleFile(it.first, it.second)) }
-        }.onFailure { e ->
-            WeTv.debugSub("loadSubs ERR " + e.toString().take(120)).let { cb(newSubtitleFile(it.first, it.second)) }
+            if (id == 0) return
+            val body = app.get("$subsApi/subs?tmdb=$id&s=${p["s"]}&ep=${p["e"]}&dur=$videoDuration", timeout = 20L).text.trim()
+            val list = if (body.startsWith("[")) org.json.JSONArray(body)
+                else JSONObject(body).getJSONArray("subtitles")
+            for (i in 0 until list.length()) {
+                val o = list.getJSONObject(i)
+                val url = o.optString("url")
+                if (url.isNotBlank()) cb(newSubtitleFile(o.optString("lang", "ar"), url))
+            }
         }
     }
 
