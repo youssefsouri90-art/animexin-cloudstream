@@ -19,7 +19,7 @@ jobs:
           git clone --depth 1 https://github.com/recloudstream/TestPlugins template
           rm -rf template/ExampleProvider
           sed -i "s/kotlin-gradle-plugin:2.1.0/kotlin-gradle-plugin:2.4.0/" template/build.gradle.kts
-          cp -r AnimexinProvider DonghuaWorldProvider template/
+          cp -r AnimexinProvider DonghuaWorldProvider GotakuProvider template/
           cd template
           chmod +x gradlew
           for i in 1 2 3 4; do ./gradlew make makePluginsJson && break; echo "retry $i"; sleep 90; done; ls AnimexinProvider/build/*.cs3
