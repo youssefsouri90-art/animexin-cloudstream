@@ -27,7 +27,6 @@ object WeTv {
 
     private class Track(val srt: String, val duration: Double)
 
-    private val cidCache = ConcurrentHashMap<String, String>()
     private val vidsCache = ConcurrentHashMap<String, List<String>>()
     private val trackCache = ConcurrentHashMap<String, Track>()
 
@@ -81,20 +80,54 @@ object WeTv {
         if (rc != null && rc != JSONObject.NULL && rc.toString() != "0") null else j.optJSONObject("data")
     }.getOrNull()
 
-    private suspend fun searchCid(query: String): String? {
+    private class Cand(val cid: String, val total: Int, val firstTitle: String)
+
+    private val candCache = ConcurrentHashMap<String, List<Cand>>()
+
+    private suspend fun candidates(query: String): List<Cand> {
         val key = query.lowercase()
-        cidCache[key]?.let { return it }
+        candCache[key]?.let { return it }
         val html = runCatching {
             app.get("https://wetv.vip/ar/search?q=${enc(query)}",
                 headers = H + mapOf("Referer" to "https://wetv.vip/ar", "x-wetv-locale" to "ar"), timeout = 15L).text
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: return emptyList()
         val cids = Regex("""/ar/play/([a-z0-9]{10,20})""").findAll(html).map { it.groupValues[1] }.distinct().toList()
-        for (cid in cids.take(6)) {
-            val inner = episodesPage(cid, 5, 1)
-            val arr = inner?.optJSONArray("data")
-            if (arr != null && arr.length() > 0) { cidCache[key] = cid; return cid }
+        val out = mutableListOf<Cand>()
+        for (cid in cids.take(8)) {
+            val inner = episodesPage(cid, 50, 1) ?: continue
+            val items = inner.optJSONArray("data")
+            val n = items?.length() ?: 0
+            if (n == 0) continue
+            val total = inner.optInt("total").takeIf { it > 0 } ?: n
+            out.add(Cand(cid, total, items?.optJSONObject(0)?.optString("title").orEmpty()))
         }
-        return cids.firstOrNull()?.also { cidCache[key] = it }
+        if (out.isNotEmpty()) candCache[key] = out
+        return out
+    }
+
+    /** Best WeTV series for this query that actually contains the requested episode. */
+    private suspend fun bestCid(query: String, episode: Int, log: StringBuilder): String? {
+        val cands = candidates(query)
+        if (cands.isEmpty()) return null
+        val words = Regex("""[a-zA-Z0-9\u0600-\u06FF]{3,}""").findAll(query).map { it.value.lowercase() }.toList()
+        val bad = listOf("thai ver", "dub", "quick browsing", "mini stories", "recap", "cut", "trailer", "teaser", "clip", "special")
+        fun score(c: Cand): List<Int> {
+            val low = c.firstTitle.lowercase()
+            return listOf(
+                if (c.total >= episode) 1 else 0,
+                words.count { it in low },
+                if (bad.any { it in low }) 0 else 1,
+                c.total
+            )
+        }
+        val best = cands.maxWithOrNull { a, b ->
+            val x = score(a); val y = score(b)
+            var r = 0
+            for (k in x.indices) { r = x[k].compareTo(y[k]); if (r != 0) break }
+            r
+        } ?: return null
+        log.append(" cands=").append(cands.joinToString(",") { "${it.cid.take(5)}:${it.total}" })
+        return best.cid
     }
 
     private suspend fun vidFor(cid: String, episode: Int): String? {
@@ -228,7 +261,7 @@ object WeTv {
         val log = StringBuilder("names=" + names.joinToString("|").take(80) + " ep=$episode dur=$videoDuration")
         try {
             var cid: String? = null
-            for (n in names) { cid = searchCid(n); if (cid != null) { log.append(" via=").append(n.take(30)); break } }
+            for (n in names) { cid = bestCid(n, episode, log); if (cid != null) { log.append(" via=").append(n.take(30)); break } }
             if (cid == null) { log.append(" NO-CID"); diag = log.toString(); return emptyList() }
             log.append(" cid=").append(cid)
             val vid = vidFor(cid, episode)
