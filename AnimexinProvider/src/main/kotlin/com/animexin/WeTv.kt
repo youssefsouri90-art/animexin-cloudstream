@@ -258,7 +258,7 @@ object WeTv {
 
     /** Returns (label, local url) pairs; empty when WeTV has nothing (see [diag]). */
     suspend fun subtitles(names: List<String>, episode: Int, videoDuration: Int): List<Pair<String, String>> {
-        val log = StringBuilder("names=" + names.joinToString("|").take(80) + " ep=$episode dur=$videoDuration")
+        val log = StringBuilder("[wetv-r3] names=" + names.joinToString("|").take(80) + " ep=$episode dur=$videoDuration")
         try {
             var cid: String? = null
             for (n in names) { cid = bestCid(n, episode, log); if (cid != null) { log.append(" via=").append(n.take(30)); break } }

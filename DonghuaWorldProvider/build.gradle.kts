@@ -1,4 +1,4 @@
-version = 5
+version = 6
 
 cloudstream {
     description = "DonghuaWorld (Dailymotion / Rumble, up to 4K)"
