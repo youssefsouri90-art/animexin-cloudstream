@@ -1,0 +1,41 @@
+[
+    {
+        "fileHash": "sha256-35b8730298c28ada04cc009247c6f46fd729bf21699fa1bd808d386d4beb13ec",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/youssefsouri90-art/animexin-cloudstream",
+        "fileSize": 34979,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "youssefsouri90-art"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie"
+        ],
+        "version": 12,
+        "internalName": "AnimexinProvider",
+        "description": "Animexin (Dailymotion / Rumble / Dood)",
+        "url": "https://raw.githubusercontent.com/youssefsouri90-art/animexin-cloudstream/builds/AnimexinProvider.cs3",
+        "name": "AnimexinProvider"
+    },
+    {
+        "fileHash": "sha256-5c1a1be8728eb89f2757dafe4b4600217aa27798e951db7eacd736c10af1f7f2",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/youssefsouri90-art/animexin-cloudstream",
+        "fileSize": 35068,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "youssefsouri90-art"
+        ],
+        "tvTypes": [
+            "Anime"
+        ],
+        "version": 7,
+        "internalName": "DonghuaWorldProvider",
+        "description": "DonghuaWorld (Dailymotion / Rumble, up to 4K)",
+        "url": "https://raw.githubusercontent.com/youssefsouri90-art/animexin-cloudstream/builds/DonghuaWorldProvider.cs3",
+        "name": "DonghuaWorldProvider"
+    }
+]
