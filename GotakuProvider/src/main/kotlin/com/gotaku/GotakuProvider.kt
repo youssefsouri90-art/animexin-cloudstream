@@ -73,11 +73,27 @@ class GotakuProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val resolver = WebViewResolver(
-            Regex("""\.m3u8"""),
-            additionalUrls = listOf(Regex("""/captions|\.vtt|\.srt|/manifest"""))
+        // Step 1: load the watch page and catch the player iframe address.
+        val first = WebViewResolver(Regex("""gotakuplay\.[a-z]+/embed/[\w-]+"""))
+        val embed = first.resolveUsingWebView(data).first?.url?.toString() ?: return false
+
+        // Step 2: open the player itself and make it start loading its stream.
+        val start = """
+            (function(){
+              var n=0, t=setInterval(function(){
+                var p=document.querySelector('media-player');
+                if(p){ try{ p.startLoading(); }catch(e){} try{ p.play(); }catch(e){} }
+                if(++n>20) clearInterval(t);
+              },500);
+            })();
+        """.trimIndent()
+        val second = WebViewResolver(
+            Regex("""\.m3u8|/manifest"""),
+            additionalUrls = listOf(Regex("""/captions|\.vtt|\.srt""")),
+            script = start,
+            scriptCallback = {}
         )
-        val (main, extra) = resolver.resolveUsingWebView(data)
+        val (main, extra) = second.resolveUsingWebView(embed, referer = "$mainUrl/")
         val req = main ?: return false
         val url = req.url.toString()
         val hdrs = req.headers.toMap()
