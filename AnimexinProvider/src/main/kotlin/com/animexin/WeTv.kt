@@ -127,7 +127,7 @@ object WeTv {
         return vids.getOrNull(episode - 1)
     }
 
-    private suspend fun track(vid: String, cid: String): Track? {
+    private suspend fun track(vid: String, cid: String, log: StringBuilder): Track? {
         trackCache[vid]?.let { return it }
         val guid = md5("wetv-$vid").take(16)
         val ts = (System.currentTimeMillis() / 1000).toString()
@@ -144,22 +144,25 @@ object WeTv {
         )
         val query = params.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
         val raw = app.get("https://play.wetv.vip/getvinfo?$query", headers = H, timeout = 15L).text.trim()
-        val m = Regex("""cb_wetv\((\{.*\})\)\s*;?\s*$""", RegexOption.DOT_MATCHES_ALL).find(raw) ?: return null
+        val m = Regex("""cb_wetv\((\{.*\})\)\s*;?\s*$""", RegexOption.DOT_MATCHES_ALL).find(raw)
+        if (m == null) { log.append(" getvinfo-bad:").append(raw.take(60)); return null }
         val data = JSONObject(m.groupValues[1])
         val em = data.opt("em")
-        if (em != null && em != JSONObject.NULL && em.toString() != "0") return null
-        val fi = data.optJSONObject("sfl")?.optJSONArray("fi") ?: return null
+        if (em != null && em != JSONObject.NULL && em.toString() != "0") { log.append(" em=").append(em); return null }
+        val fi = data.optJSONObject("sfl")?.optJSONArray("fi")
+        if (fi == null) { log.append(" no-sfl"); return null }
         val tracks = (0 until fi.length()).mapNotNull { fi.optJSONObject(it) }.filter { it.optString("url").isNotBlank() }
-        val t = tracks.firstOrNull { it.optString("lang").uppercase() == "AR" } ?: tracks.firstOrNull() ?: return null
+        val t = tracks.firstOrNull { it.optString("lang").uppercase() == "AR" } ?: tracks.firstOrNull()
+        if (t == null) { log.append(" no-track"); return null }
         val m3u8Url = t.getString("url")
         val m3u8 = app.get(m3u8Url, headers = H, timeout = 15L).text
         val vtts = m3u8.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
             .map { URI(m3u8Url).resolve(it).toString() }
-        if (vtts.isEmpty()) return null
+        if (vtts.isEmpty()) { log.append(" no-vtt"); return null }
         val chunks = mutableListOf<String>()
         for (u in vtts) chunks.add(app.get(u, headers = H, timeout = 20L).text)
         val srt = vttToSrt(chunks.joinToString("\n\n"))
-        if (srt.isBlank()) return null
+        if (srt.isBlank()) { log.append(" empty-srt"); return null }
         val duration = data.optJSONObject("vl")?.optJSONArray("vi")?.optJSONObject(0)?.optString("td")?.toDoubleOrNull() ?: 0.0
         return Track(srt, duration).also { trackCache[vid] = it }
     }
@@ -215,19 +218,36 @@ object WeTv {
     }
 
     // ---------- public ----------
-    /** Returns (label, local url) pairs; empty when WeTV has nothing. */
+    @Volatile var diag = ""
+
+    fun debugSub(text: String): Pair<String, String> =
+        "WeTV debug" to SubServer.publish("dbg" + text.hashCode(), "1\n00:00:00,000 --> 00:00:10,000\n$text\n")
+
+    /** Returns (label, local url) pairs; empty when WeTV has nothing (see [diag]). */
     suspend fun subtitles(names: List<String>, episode: Int, videoDuration: Int): List<Pair<String, String>> {
-        var cid: String? = null
-        for (n in names) { cid = searchCid(n); if (cid != null) break }
-        val c = cid ?: return emptyList()
-        val vid = vidFor(c, episode) ?: return emptyList()
-        val tr = track(vid, c) ?: return emptyList()
-        val list = mutableListOf<Pair<String, String>>()
-        sync(tr.srt, videoDuration.toDouble(), tr.duration)?.let {
-            list.add("Arabic (WeTV sync)" to SubServer.publish(md5("$vid-sync-$videoDuration"), it))
+        val log = StringBuilder("names=" + names.joinToString("|").take(80) + " ep=$episode dur=$videoDuration")
+        try {
+            var cid: String? = null
+            for (n in names) { cid = searchCid(n); if (cid != null) { log.append(" via=").append(n.take(30)); break } }
+            if (cid == null) { log.append(" NO-CID"); diag = log.toString(); return emptyList() }
+            log.append(" cid=").append(cid)
+            val vid = vidFor(cid, episode)
+            if (vid == null) { log.append(" NO-VID"); diag = log.toString(); return emptyList() }
+            log.append(" vid=").append(vid)
+            val tr = track(vid, cid, log)
+            if (tr == null) { log.append(" NO-TRACK"); diag = log.toString(); return emptyList() }
+            val list = mutableListOf<Pair<String, String>>()
+            sync(tr.srt, videoDuration.toDouble(), tr.duration)?.let {
+                list.add("Arabic (WeTV sync)" to SubServer.publish(md5("$vid-sync-$videoDuration"), it))
+            }
+            list.add("Arabic (WeTV)" to SubServer.publish(md5("$vid-orig"), tr.srt))
+            log.append(" OK wetvdur=${tr.duration}")
+            diag = log.toString()
+            return list
+        } catch (e: Exception) {
+            diag = log.append(" ERR ").append(e.toString().take(100)).toString()
+            return emptyList()
         }
-        list.add("Arabic (WeTV)" to SubServer.publish(md5("$vid-orig"), tr.srt))
-        return list
     }
 }
 

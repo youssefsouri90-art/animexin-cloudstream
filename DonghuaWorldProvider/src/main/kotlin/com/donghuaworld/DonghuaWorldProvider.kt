@@ -192,9 +192,11 @@ class DonghuaWorldProvider : MainAPI() {
                 }
             }
             names.addAll(queries)
-            WeTv.subtitles(names.distinct(), ep, videoDuration).forEach { (label, url) ->
-                cb(newSubtitleFile(label, url))
-            }
+            val found = WeTv.subtitles(names.distinct(), ep, videoDuration)
+            found.forEach { (label, url) -> cb(newSubtitleFile(label, url)) }
+            if (found.isEmpty()) WeTv.debugSub(WeTv.diag).let { cb(newSubtitleFile(it.first, it.second)) }
+        }.onFailure { e ->
+            WeTv.debugSub("loadSubs ERR " + e.toString().take(120)).let { cb(newSubtitleFile(it.first, it.second)) }
         }
     }
 
