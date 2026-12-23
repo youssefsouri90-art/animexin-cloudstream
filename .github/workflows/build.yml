@@ -19,7 +19,8 @@ jobs:
           git clone --depth 1 https://github.com/recloudstream/TestPlugins template
           rm -rf template/ExampleProvider
           sed -i "s/kotlin-gradle-plugin:2.1.0/kotlin-gradle-plugin:2.4.0/" template/build.gradle.kts
-          sed -i 's|com.github.recloudstream:gradle:-SNAPSHOT|com.github.recloudstream:gradle:main-SNAPSHOT|g' template/build.gradle.kts
+          sed -i -E "s|(com\.github\.recloudstream:gradle:)[^\"')]+|\1master-SNAPSHOT|g" template/build.gradle.kts
+          grep -n "recloudstream:gradle" template/build.gradle.kts
           cp -r AnimexinProvider DonghuaWorldProvider template/
           cd template
           chmod +x gradlew
