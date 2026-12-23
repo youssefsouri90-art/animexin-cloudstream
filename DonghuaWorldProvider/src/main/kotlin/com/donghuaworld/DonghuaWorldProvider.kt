@@ -181,21 +181,51 @@ class DonghuaWorldProvider : MainAPI() {
                 k to v
             }
         } else emptyMap()
-
         videoDuration = 0
+
         var found = false
         val emit: (ExtractorLink) -> Unit = { found = true; callback(it) }
 
+        val desktopUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        val desktopHeaders = ua + ("User-Agent" to desktopUa) + ("Referer" to "$mainUrl/") + ("Origin" to mainUrl)
+        val relayHeaders = mapOf(
+            "User-Agent" to desktopUa,
+            "Referer" to "https://playi.donghuaworld.com/",
+            "Origin" to "https://playi.donghuaworld.com"
+        )
+        val streamHeaders = mapOf(
+            "User-Agent" to desktopUa,
+            "Referer" to "https://playi.donghuaworld.com/"
+        )
+
+        fun collectHlsUrls(node: Any?, out: MutableSet<String>) {
+            when (node) {
+                is org.json.JSONObject -> {
+                    node.optString("url").takeIf { it.isNotBlank() }?.let { out.add(it) }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        collectHlsUrls(node.opt(keys.next()), out)
+                    }
+                }
+                is org.json.JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        collectHlsUrls(node.opt(i), out)
+                    }
+                }
+            }
+        }
+
         val epApiUrl = data.substringBefore("#")
-        val raw = runCatching { app.get(epApiUrl, headers = ua).text }.getOrDefault("")
+        val raw = runCatching { app.get(epApiUrl, headers = desktopHeaders).text }.getOrDefault("")
         val servers = extractServers(raw)
 
         val ordered = servers.sortedBy { embed ->
             val l = embed.lowercase()
             when {
-                "dailymotion" in l -> 0
-                "rumble.com" in l -> 1
-                else -> 2
+                "playi.donghuaworld.com" in l -> 0
+                "dailymotion" in l -> 1
+                "rumble.com" in l -> 2
+                else -> 3
             }
         }
 
@@ -203,15 +233,41 @@ class DonghuaWorldProvider : MainAPI() {
             val lower = embed.lowercase()
             runCatching {
                 when {
+                    "playi.donghuaworld.com" in lower -> {
+                        val src = Regex("""src=["']([^"']+)["']""").find(embed)
+                            ?.groupValues?.get(1)
+                            ?.replace("&amp;", "&")
+                            ?: embed
+                        val id = src.substringAfterLast("/").substringBefore("?").trim()
+                        if (id.isNotEmpty()) {
+                            val relayUrl = "https://playing.donghuaworld.com/?json=1&id=$id"
+                            val relayRaw = app.get(relayUrl, headers = relayHeaders).text
+                            val relayJson = org.json.JSONObject(relayRaw)
+                            if (relayJson.optBoolean("ok", false)) {
+                                val dataObj = relayJson.optJSONObject("data")
+                                val uaObj = dataObj?.optJSONObject("ua")?.takeIf { it.length() > 0 }
+                                    ?: dataObj?.optJSONObject("u")
+                                val hlsUrls = linkedSetOf<String>()
+                                collectHlsUrls(uaObj?.opt("hls"), hlsUrls)
+                                if (hlsUrls.isEmpty()) {
+                                    collectHlsUrls(dataObj?.optJSONObject("u")?.opt("hls"), hlsUrls)
+                                }
+                                for (hlsUrl in hlsUrls) {
+                                    hls("Dark Server", hlsUrl, streamHeaders, emit)
+                                }
+                            }
+                        }
+                        if (!found) {
+                            rumble(embed, "https://playi.donghuaworld.com/", emit)
+                        }
+                    }
                     "dailymotion" in lower -> dailymotion(embed, mainUrl, emit)
                     "rumble.com" in lower -> rumble(embed, mainUrl, emit)
                     else -> generic(embed, mainUrl, emit)
                 }
             }
-            if (found && "dailymotion" in lower) break
         }
 
-        if (frag.isNotBlank()) loadSubs(frag, subtitleCallback)
         return found
     }
 
