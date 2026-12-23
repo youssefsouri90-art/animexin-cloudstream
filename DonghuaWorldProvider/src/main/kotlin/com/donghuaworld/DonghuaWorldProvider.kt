@@ -182,6 +182,7 @@ class DonghuaWorldProvider : MainAPI() {
             }
         } else emptyMap()
         videoDuration = 0
+        if (frag.isNotBlank()) runCatching { loadSubs(frag, subtitleCallback) }
 
         var found = false
         val emit: (ExtractorLink) -> Unit = { found = true; callback(it) }
